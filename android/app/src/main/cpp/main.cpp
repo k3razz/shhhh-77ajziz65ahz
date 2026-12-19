@@ -119,7 +119,7 @@ void frame(float dt) {
 void android_main(android_app* state) {
     app=state;app->onAppCmd=command;app->onInputEvent=input;int events;android_poll_source* source;int64_t last=0;
     while(!app->destroyRequested){
-        while(ALooper_pollAll(display==EGL_NO_DISPLAY?-1:0,nullptr,&events,(void**)&source)>=0){if(source)source->process(app,source);if(app->destroyRequested)return;}
+        while(ALooper_pollOnce(display==EGL_NO_DISPLAY?-1:0,nullptr,&events,(void**)&source)>=0){if(source)source->process(app,source);if(app->destroyRequested)return;}
         if(display!=EGL_NO_DISPLAY){timespec ts{};clock_gettime(CLOCK_MONOTONIC,&ts);int64_t now=(int64_t)ts.tv_sec*1000000000LL+ts.tv_nsec;
             float dt=last?std::min((now-last)/1000000000.f,.05f):.016f;last=now;frame(dt);}
     }
