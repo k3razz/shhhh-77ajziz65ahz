@@ -1,6 +1,6 @@
 # FPS Engine Prototype
 
-A small C++17 first-person movement prototype built on GLFW and legacy OpenGL 2.1.
+A C++17 first-person movement prototype. See the controls and build instructions below.
 
 ## Current prototype
 - WASD movement relative to camera yaw
