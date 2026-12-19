@@ -14,19 +14,68 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-release:
-    runs-on: windows-latest
+  prepare-release:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Read version
         id: version
-        shell: pwsh
+        shell: bash
         run: |
-          $v = (Get-Content version.txt -Raw).Trim()
-          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "version.txt must contain MAJOR.MINOR.PATCH, got: $v" }
-          "version=$v" >> $env:GITHUB_OUTPUT
+          VERSION="$(tr -d '\r\n' < version.txt)"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "version.txt must contain MAJOR.MINOR.PATCH, got: $VERSION" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_NAME: FPS Engine v${{ steps.version.outputs.version }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --draft --title "$RELEASE_NAME" --generate-notes
+          fi
+
+  build-windows:
+    needs: prepare-release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build Windows executable
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
+          APP_VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          cmake -S . -B build -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = "build/Release/FPSPrototype.exe"
+          if (-not (Test-Path $exe)) { throw "Windows executable was not produced: $exe" }
+          $asset = "FPS-Engine-$env:APP_VERSION.exe"
+          Copy-Item $exe $asset
+          gh release upload $env:RELEASE_TAG $asset --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  build-android:
+    needs: prepare-release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -59,45 +108,39 @@ jobs:
           $key = ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N'))
           @("ANDROID_KEYSTORE_PASSWORD=$store", "ANDROID_KEY_PASSWORD=$key", "ANDROID_KEY_ALIAS=fpsengine") | Set-Content android/signing/credentials.env
           keytool -genkeypair -v -keystore android/signing/release.jks -storetype JKS -storepass "$store" -keypass "$key" -alias fpsengine -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=FPS Engine, OU=Release, O=FPS Engine, L=Kyiv, S=Ukraine, C=UA"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Load signing credentials
         shell: pwsh
         run: Get-Content android/signing/credentials.env | Add-Content $env:GITHUB_ENV
-
-      - name: Build Windows executable
-        shell: pwsh
-        env:
-          APP_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          cmake -S . -B build -A x64
-          cmake --build build --config Release --parallel
-          New-Item -ItemType Directory -Force release-assets | Out-Null
-          Copy-Item build/Release/FPSPrototype.exe "release-assets/FPS-Engine-$env:APP_VERSION.exe"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build universal Android APK
+      - name: Build and upload universal Android APK
         shell: pwsh
         env:
-          APP_VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
+          APP_VERSION: ${{ needs.prepare-release.outputs.version }}
         run: |
           gradle --no-daemon --stacktrace -p android :app:assembleRelease
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $apk = Get-ChildItem android/app/build/outputs/apk/release -Filter *.apk -File | Select-Object -First 1
           if (-not $apk) { throw "Gradle completed but no release APK was produced." }
-          New-Item -ItemType Directory -Force release-assets | Out-Null
-          Copy-Item $apk.FullName "release-assets/FPS-Engine-$env:APP_VERSION-universal.apk"
+          $asset = "FPS-Engine-$env:APP_VERSION-universal.apk"
+          Copy-Item $apk.FullName $asset
+          gh release upload $env:RELEASE_TAG $asset --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.version.outputs.version }}
-          name: FPS Engine v${{ steps.version.outputs.version }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: |
-            release-assets/*.exe
-            release-assets/*.apk
+  publish-release:
+    needs: [ prepare-release, build-windows, build-android ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish release after both builds succeed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.tag }}
+        run: gh release edit "$RELEASE_TAG" --draft=false
