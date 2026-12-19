@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+def appVersion = rootProject.file("../version.txt").text.trim()
+def parts = appVersion.tokenize('.').collect { it as int }
+def versionCodeValue = parts[0] * 1000000 + parts[1] * 1000 + parts[2]
+
+android {
+    namespace 'com.k3razz.fpsengine'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.k3razz.fpsengine'
+        minSdk 23
+        targetSdk 28
+        versionCode versionCodeValue
+        versionName appVersion
+        externalNativeBuild {
+            cmake {
+                cppFlags '-std=c++17 -Wall -Wextra'
+                arguments '-DANDROID_STL=c++_static'
+            }
+        }
+        ndk {
+            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+            version '3.22.1'
+        }
+    }
+
+    signingConfigs {
+        release {
+            storeFile rootProject.file('signing/release.jks')
+            storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+            keyAlias System.getenv('ANDROID_KEY_ALIAS')
+            keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    // One APK containing every configured ABI; no ABI splits.
+}
