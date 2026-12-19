@@ -63,14 +63,55 @@ void drawTouchUi() {
     glDisable(GL_BLEND);glEnable(GL_DEPTH_TEST);glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);
 }
 void initDisplay() {
-    const EGLint attrs[]={EGL_RENDERABLE_TYPE,EGL_OPENGL_ES_BIT,EGL_SURFACE_TYPE,EGL_WINDOW_BIT,EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_DEPTH_SIZE,16,EGL_NONE};
-    display=eglGetDisplay(EGL_DEFAULT_DISPLAY);eglInitialize(display,nullptr,nullptr);
-    EGLConfig config;EGLint count;eglChooseConfig(display,attrs,&config,1,&count);
-    const EGLint ctx[]={EGL_CONTEXT_CLIENT_VERSION,1,EGL_NONE};context=eglCreateContext(display,config,EGL_NO_CONTEXT,ctx);
+    if (!app || !app->window) { LOGE("initDisplay: NativeWindow is null"); return; }
+    display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if(display==EGL_NO_DISPLAY){LOGE("eglGetDisplay failed: 0x%x",eglGetError());return;}
+    EGLint major=0,minor=0;
+    if(!eglInitialize(display,&major,&minor)){LOGE("eglInitialize failed: 0x%x",eglGetError());display=EGL_NO_DISPLAY;return;}
+    const EGLint attrs[]={
+        EGL_RENDERABLE_TYPE,EGL_OPENGL_ES_BIT,
+        EGL_SURFACE_TYPE,EGL_WINDOW_BIT,
+        EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,
+        EGL_DEPTH_SIZE,16,EGL_NONE
+    };
+    EGLConfig config=nullptr; EGLint count=0;
+    if(!eglChooseConfig(display,attrs,&config,1,&count)||count<1){
+        LOGE("eglChooseConfig failed: count=%d error=0x%x",count,eglGetError());
+        eglTerminate(display);display=EGL_NO_DISPLAY;return;
+    }
+    EGLint visual=0;
+    if(!eglGetConfigAttrib(display,config,EGL_NATIVE_VISUAL_ID,&visual))
+        LOGE("eglGetConfigAttrib visual failed: 0x%x",eglGetError());
+    ANativeWindow_setBuffersGeometry(app->window,0,0,visual);
+    const EGLint ctx[]={EGL_CONTEXT_CLIENT_VERSION,1,EGL_NONE};
+    context=eglCreateContext(display,config,EGL_NO_CONTEXT,ctx);
+    if(context==EGL_NO_CONTEXT){
+        LOGE("eglCreateContext failed: 0x%x",eglGetError());
+        eglTerminate(display);display=EGL_NO_DISPLAY;return;
+    }
     surface=eglCreateWindowSurface(display,config,app->window,nullptr);
-    if(eglMakeCurrent(display,surface,surface,context)==EGL_FALSE)LOGE("eglMakeCurrent failed");
-    eglQuerySurface(display,surface,EGL_WIDTH,&screenW);eglQuerySurface(display,surface,EGL_HEIGHT,&screenH);
-    glViewport(0,0,screenW,screenH);glDisable(GL_CULL_FACE);glDisable(GL_LIGHTING);glEnable(GL_DEPTH_TEST);glShadeModel(GL_SMOOTH);glClearColor(.48f,.67f,.82f,1);
+    if(surface==EGL_NO_SURFACE){
+        LOGE("eglCreateWindowSurface failed: 0x%x",eglGetError());
+        eglDestroyContext(display,context);context=EGL_NO_CONTEXT;
+        eglTerminate(display);display=EGL_NO_DISPLAY;return;
+    }
+    if(!eglMakeCurrent(display,surface,surface,context)){
+        LOGE("eglMakeCurrent failed: 0x%x",eglGetError());
+        eglDestroySurface(display,surface);eglDestroyContext(display,context);
+        surface=EGL_NO_SURFACE;context=EGL_NO_CONTEXT;
+        eglTerminate(display);display=EGL_NO_DISPLAY;return;
+    }
+    eglQuerySurface(display,surface,EGL_WIDTH,&screenW);
+    eglQuerySurface(display,surface,EGL_HEIGHT,&screenH);
+    if(screenW<1)screenW=ANativeWindow_getWidth(app->window);
+    if(screenH<1)screenH=ANativeWindow_getHeight(app->window);
+    screenW=std::max(1,screenW);screenH=std::max(1,screenH);
+    glViewport(0,0,screenW,screenH);
+    glDisable(GL_CULL_FACE);glDisable(GL_LIGHTING);glEnable(GL_DEPTH_TEST);
+    glShadeModel(GL_SMOOTH);
+    glClearColor(.48f,.67f,.82f,1.f);
+    eglSwapInterval(display,1);
+    LOGE("OpenGL ready: EGL %d.%d, surface %dx%d",major,minor,screenW,screenH);
 }
 void shutdownDisplay() {
     if(display!=EGL_NO_DISPLAY){eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
@@ -103,6 +144,7 @@ int32_t input(android_app*,AInputEvent* event) {
 }
 void command(android_app* state,int32_t cmd){if(cmd==APP_CMD_INIT_WINDOW&&state->window)initDisplay();if(cmd==APP_CMD_TERM_WINDOW)shutdownDisplay();}
 void frame(float dt) {
+    if(display==EGL_NO_DISPLAY||surface==EGL_NO_SURFACE||context==EGL_NO_CONTEXT)return;
     float target=crouchDown?STAND_H*.5f:STAND_H;player.h+=(target-player.h)*std::min(1.f,dt*12.f);
     float a=yaw*PI/180.f,fx=std::sin(a),fz=-std::cos(a),rx=std::cos(a),rz=std::sin(a);
     float mx=fx*(-joyY)+rx*joyX,mz=fz*(-joyY)+rz*joyX,len=std::sqrt(mx*mx+mz*mz);
@@ -113,7 +155,8 @@ void frame(float dt) {
     glViewport(0,0,screenW,screenH);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     perspective(75.f,(float)screenW/std::max(1,screenH),.05f,300.f);glLoadIdentity();
     glRotatef(-pitch,1,0,0);glRotatef(-yaw,0,1,0);glTranslatef(-player.x,-(player.y+player.h*.88f),-player.z);
-    drawWorld();drawTouchUi();eglSwapBuffers(display,surface);
+    drawWorld();drawTouchUi();
+    if(!eglSwapBuffers(display,surface))LOGE("eglSwapBuffers failed: 0x%x",eglGetError());
 }
 }
 void android_main(android_app* state) {
