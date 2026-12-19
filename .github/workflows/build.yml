@@ -41,7 +41,7 @@ jobs:
 
       - name: Install Android NDK
         shell: pwsh
-        run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
       - name: Restore persistent APK signing key
         id: signing-cache
