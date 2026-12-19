@@ -13,7 +13,7 @@ android {
     defaultConfig {
         applicationId 'com.k3razz.fpsengine'
         minSdk 23
-        targetSdk 28
+        targetSdk 35
         versionCode versionCodeValue
         versionName appVersion
         externalNativeBuild {
