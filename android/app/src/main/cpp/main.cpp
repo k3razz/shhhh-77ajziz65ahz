@@ -17,7 +17,7 @@ struct Touch { int32_t id=-1; float x=0,y=0,px=0,py=0; bool active=false; };
 Touch touches[10];
 android_app* app=nullptr;
 EGLDisplay display=EGL_NO_DISPLAY; EGLSurface surface=EGL_NO_SURFACE; EGLContext context=EGL_NO_CONTEXT;
-int screenW=1,screenH=1; float yaw=0,pitch=0,joyX=0,joyY=0;
+int screenW=1,screenH=1; float yaw=0,pitch=12,joyX=0,joyY=0;
 bool jumpWasDown=false,crouchDown=false,slowDown=false,jumpDown=false;
 
 void draw3(GLenum mode,const std::vector<GLfloat>& v) {
@@ -51,16 +51,16 @@ void circle(float x,float y,float r) {
 }
 void drawTouchUi() {
     glMatrixMode(GL_PROJECTION);glPushMatrix();glLoadIdentity();glOrthof(0,(float)screenW,(float)screenH,0,-1,1);
-    glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();glDisable(GL_DEPTH_TEST);
-    glColor4f(.8f,.8f,.8f,.22f);circle(125,screenH-145,82);
-    glColor4f(.9f,.9f,.9f,.38f);circle(125+joyX*55,screenH-145+joyY*55,30);
-    glColor4f(.8f,.8f,.8f,.30f);circle(screenW-95,screenH-115,42);
-    glColor4f(.8f,.8f,.8f,.24f);circle(screenW-195,screenH-105,34);
-    glColor4f(.8f,.8f,.8f,.24f);circle(screenW-95,screenH-215,34);
+    glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glDisable(GL_LIGHTING);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    glColor4f(.8f,.88f,1.f,.38f);circle(125,screenH-145,82);
+    glColor4f(1.f,1.f,1.f,.72f);circle(125+joyX*55,screenH-145+joyY*55,30);
+    glColor4f(.9f,.95f,1.f,.58f);circle(screenW-95,screenH-115,42);
+    glColor4f(.9f,.95f,1.f,.48f);circle(screenW-195,screenH-105,34);
+    glColor4f(.9f,.95f,1.f,.48f);circle(screenW-95,screenH-215,34);
     glColor4f(1,1,1,.8f);glLineWidth(3);
     draw2(GL_LINES,{screenW*.5f-9,screenH*.5f,screenW*.5f+9,screenH*.5f,
                     screenW*.5f,screenH*.5f-9,screenW*.5f,screenH*.5f+9});
-    glEnable(GL_DEPTH_TEST);glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);
+    glDisable(GL_BLEND);glEnable(GL_DEPTH_TEST);glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);
 }
 void initDisplay() {
     const EGLint attrs[]={EGL_RENDERABLE_TYPE,EGL_OPENGL_ES_BIT,EGL_SURFACE_TYPE,EGL_WINDOW_BIT,EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_DEPTH_SIZE,16,EGL_NONE};
@@ -70,7 +70,7 @@ void initDisplay() {
     surface=eglCreateWindowSurface(display,config,app->window,nullptr);
     if(eglMakeCurrent(display,surface,surface,context)==EGL_FALSE)LOGE("eglMakeCurrent failed");
     eglQuerySurface(display,surface,EGL_WIDTH,&screenW);eglQuerySurface(display,surface,EGL_HEIGHT,&screenH);
-    glEnable(GL_DEPTH_TEST);glShadeModel(GL_SMOOTH);glClearColor(.48f,.67f,.82f,1);
+    glViewport(0,0,screenW,screenH);glDisable(GL_CULL_FACE);glDisable(GL_LIGHTING);glEnable(GL_DEPTH_TEST);glShadeModel(GL_SMOOTH);glClearColor(.48f,.67f,.82f,1);
 }
 void shutdownDisplay() {
     if(display!=EGL_NO_DISPLAY){eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
