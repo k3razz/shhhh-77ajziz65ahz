@@ -1,43 +1,99 @@
-name: Build FPS Prototype
+name: Release desktop and Android builds
 
 on:
   push:
     branches: [ main ]
-  pull_request:
-  workflow_dispatch:
+    paths:
+      - 'version.txt'
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: version-release
+  cancel-in-progress: false
 
 jobs:
-  windows:
+  build-and-release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-      - name: Build
-        run: cmake --build build --config Release --parallel
-      - uses: actions/upload-artifact@v4
-        with:
-          name: fps-prototype-windows
-          path: build/Release/FPSPrototype.exe
-          if-no-files-found: error
+      - name: Checkout
+        uses: actions/checkout@v4
 
-  linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install OpenGL dependencies
+      - name: Read version
+        id: version
+        shell: pwsh
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libgl1-mesa-dev xorg-dev
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-      - name: Build
-        run: cmake --build build --config Release --parallel
-      - uses: actions/upload-artifact@v4
+          $v = (Get-Content version.txt -Raw).Trim()
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "version.txt must contain MAJOR.MINOR.PATCH, got: $v" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
         with:
-          name: fps-prototype-linux
-          path: build/FPSPrototype
-          if-no-files-found: error
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK
+        shell: pwsh
+        run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - name: Restore persistent APK signing key
+        id: signing-cache
+        uses: actions/cache@v4
+        with:
+          path: android/signing/release.jks
+          key: fps-engine-release-signing-v1
+
+      - name: Generate signing key on first build
+        if: steps.signing-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'temporary-change-this-password' }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'temporary-change-this-password' }}
+          ANDROID_KEY_ALIAS: fpsengine
+        run: |
+          New-Item -ItemType Directory -Force android/signing | Out-Null
+          keytool -genkeypair -v -keystore android/signing/release.jks -storetype JKS -storepass "$env:ANDROID_KEYSTORE_PASSWORD" -keypass "$env:ANDROID_KEY_PASSWORD" -alias "$env:ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=FPS Engine, OU=Release, O=FPS Engine, L=Kyiv, S=Ukraine, C=UA"
+
+      - name: Build Windows executable
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release --parallel
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          Copy-Item build/Release/FPSPrototype.exe "release-assets/FPS-Engine-$env:APP_VERSION.exe"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build universal Android APK
+        shell: pwsh
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'temporary-change-this-password' }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'temporary-change-this-password' }}
+          ANDROID_KEY_ALIAS: fpsengine
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gradle --no-daemon --stacktrace -p android :app:assembleRelease
+          Copy-Item android/app/build/outputs/apk/release/app-release.apk "release-assets/FPS-Engine-$env:APP_VERSION-universal.apk"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: FPS Engine v${{ steps.version.outputs.version }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*.exe
+            release-assets/*.apk
