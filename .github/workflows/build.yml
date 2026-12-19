@@ -139,6 +139,9 @@ jobs:
     needs: [ prepare-release, build-windows, build-android ]
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Publish release after both builds succeed
         env:
           GH_TOKEN: ${{ github.token }}
