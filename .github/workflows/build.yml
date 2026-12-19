@@ -85,7 +85,11 @@ jobs:
           APP_VERSION: ${{ steps.version.outputs.version }}
         run: |
           gradle --no-daemon --stacktrace -p android :app:assembleRelease
-          Copy-Item android/app/build/outputs/apk/release/app-release.apk "release-assets/FPS-Engine-$env:APP_VERSION-universal.apk"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $apk = Get-ChildItem android/app/build/outputs/apk/release -Filter *.apk -File | Select-Object -First 1
+          if (-not $apk) { throw "Gradle completed but no release APK was produced." }
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          Copy-Item $apk.FullName "release-assets/FPS-Engine-$env:APP_VERSION-universal.apk"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
