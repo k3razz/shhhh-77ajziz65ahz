@@ -2,5 +2,10 @@
 /cmake-build-*/
 /.vs/
 /.idea/
+/.gradle/
+/android/.gradle/
+/android/app/build/
+/android/local.properties
+/android/signing/
 *.user
 *.suo
