@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(fpsengine LANGUAGES CXX)
+add_library(fpsengine SHARED main.cpp)
+target_compile_features(fpsengine PRIVATE cxx_std_17)
+target_include_directories(fpsengine PRIVATE ${ANDROID_NDK}/sources/android/native_app_glue)
+target_sources(fpsengine PRIVATE ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c)
+target_link_libraries(fpsengine PRIVATE android log EGL GLESv1_CM)
