@@ -45,19 +45,22 @@ jobs:
         id: signing-cache
         uses: actions/cache@v4
         with:
-          path: android/signing/release.jks
+          path: android/signing/
           key: fps-engine-release-signing-v1
 
       - name: Generate signing key on first build
         if: steps.signing-cache.outputs.cache-hit != 'true'
         shell: pwsh
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'temporary-change-this-password' }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'temporary-change-this-password' }}
-          ANDROID_KEY_ALIAS: fpsengine
         run: |
           New-Item -ItemType Directory -Force android/signing | Out-Null
-          keytool -genkeypair -v -keystore android/signing/release.jks -storetype JKS -storepass "$env:ANDROID_KEYSTORE_PASSWORD" -keypass "$env:ANDROID_KEY_PASSWORD" -alias "$env:ANDROID_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=FPS Engine, OU=Release, O=FPS Engine, L=Kyiv, S=Ukraine, C=UA"
+          $store = ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N'))
+          $key = ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N'))
+          @("ANDROID_KEYSTORE_PASSWORD=$store", "ANDROID_KEY_PASSWORD=$key", "ANDROID_KEY_ALIAS=fpsengine") | Set-Content android/signing/credentials.env
+          keytool -genkeypair -v -keystore android/signing/release.jks -storetype JKS -storepass "$store" -keypass "$key" -alias fpsengine -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=FPS Engine, OU=Release, O=FPS Engine, L=Kyiv, S=Ukraine, C=UA"
+
+      - name: Load signing credentials
+        shell: pwsh
+        run: Get-Content android/signing/credentials.env | Add-Content $env:GITHUB_ENV
 
       - name: Build Windows executable
         shell: pwsh
@@ -77,9 +80,6 @@ jobs:
       - name: Build universal Android APK
         shell: pwsh
         env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'temporary-change-this-password' }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'temporary-change-this-password' }}
-          ANDROID_KEY_ALIAS: fpsengine
           APP_VERSION: ${{ steps.version.outputs.version }}
         run: |
           gradle --no-daemon --stacktrace -p android :app:assembleRelease
@@ -87,8 +87,6 @@ jobs:
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
-        env:
-          APP_VERSION: ${{ steps.version.outputs.version }}
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: FPS Engine v${{ steps.version.outputs.version }}
